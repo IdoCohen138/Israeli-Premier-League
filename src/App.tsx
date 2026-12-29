@@ -1,7 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { SeasonProvider, useSeason } from './contexts/SeasonContext';
+import { PredictionContext } from './contexts/PredictionContext';
+import { PredictionQueue } from './lib/pendingBets';
+import type { User } from './types';
 import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
 import PreSeasonBetsPage from './pages/PreSeasonBetsPage';
@@ -37,9 +40,15 @@ function ScrollToTop() {
   return null;
 }
 
+function PredictionProvider({ user, season, children }: { user: User; season: string; children: React.ReactNode }) {
+  const [queue] = useState(() => new PredictionQueue(season, user));
+  useEffect(() => queue.start(), [queue]);
+  return <PredictionContext.Provider value={queue}>{children}</PredictionContext.Provider>;
+}
+
 function SeasonGate({ children }: { children: React.ReactNode }) {
   const { user, loading: authLoading } = useAuth();
-  const { seasonOpen, loading: seasonLoading } = useSeason();
+  const { seasonOpen, activeSeasonId, loading: seasonLoading } = useSeason();
   const location = useLocation();
 
   if (location.pathname === '/login') {
@@ -61,7 +70,12 @@ function SeasonGate({ children }: { children: React.ReactNode }) {
     }
   }
 
-  return <>{children}</>;
+  if (!user || !seasonOpen) return <>{children}</>;
+  return (
+    <PredictionProvider key={JSON.stringify([activeSeasonId, user.uid])} season={activeSeasonId} user={user}>
+      {children}
+    </PredictionProvider>
+  );
 }
 
 function AppRoutesContent() {

@@ -2,6 +2,7 @@ import {
   doc, 
   setDoc, 
   getDoc, 
+  getDocFromServer,
   updateDoc, 
   collection, 
   query, 
@@ -19,7 +20,6 @@ import { getCached, invalidateCache, CACHE_TTL } from './firestoreCache';
 import {
   assertBettingOpen,
   ensureServerTimeSynced,
-  getEffectiveDeadlineForUser,
   getTrustedNow,
 } from './serverTime';
 import { runFirestoreBatches, type FirestoreBatchOp } from './firestoreBatch';
@@ -74,90 +74,6 @@ export const savePreSeasonBets = async (
   }
 };
 
-// שמירת הימורי מחזור של שחקן
-export const saveRoundBets = async (
-  userId: string,
-  roundNumber: number,
-  bets: Bet[],
-  displayName?: string
-): Promise<void> => {
-  try {
-    await ensureServerTimeSynced(userId);
-
-    const currentSeason = getCurrentSeason();
-    const roundDoc = await getDoc(
-      doc(db, 'season', currentSeason, 'rounds', roundNumber.toString())
-    );
-    const roundData = roundDoc.data();
-    const roundStartTime = roundData?.startTime;
-    const extensions = (roundData?.bettingExtensions ?? {}) as Record<string, string>;
-    if (roundStartTime) {
-      const effectiveDeadline = getEffectiveDeadlineForUser(roundStartTime, userId, extensions);
-      assertBettingOpen(effectiveDeadline);
-    }
-
-    const roundBetsRef = doc(db, 'season', currentSeason, 'playerBets', userId, 'roundBetsCollection', roundNumber.toString());
-    const roundBetsDoc = await getDoc(roundBetsRef);
-    
-    const now = getTrustedNow();
-    
-    // שמירת ההימורים עם נקודות קיימות (אם יש) או איפוס אם זה הימור חדש
-    const betsWithPoints = bets.map(bet => ({
-      ...bet,
-      points: bet.points || 0, // שמירת נקודות קיימות או 0 אם אין
-      isExactResult: bet.isExactResult || false,
-      isCorrectDirection: bet.isCorrectDirection || false
-    }));
-    
-    if (roundBetsDoc.exists()) {
-      await updateDoc(roundBetsRef, {
-        bets: betsWithPoints,
-        displayName,
-        updatedAt: now,
-      });
-    } else {
-      // בדיקה אם המשתמש כבר קיים במערכת
-      const playerBetsRef = doc(db, 'season', currentSeason, 'playerBets', userId);
-      const playerBetsDoc = await getDoc(playerBetsRef);
-      
-      if (!playerBetsDoc.exists()) {
-        // יצירת משתמש חדש רק אם הוא לא קיים
-        const newPlayerBets: PlayerBets = {
-          displayName,
-          seasonId: currentSeason,
-          seasonName: currentSeason,
-          createdAt: now,
-          updatedAt: now,
-          preSeasonBets: {},
-          totalPoints: 0,
-          preSeasonPoints: 0,
-          roundPoints: {},
-          correctPredictions: 0,
-          exactPredictions: 0,
-        };
-        
-        await setDoc(playerBetsRef, newPlayerBets);
-      } else {
-        // עדכון שם התצוגה אם השתנה
-        await updateDoc(playerBetsRef, {
-          displayName,
-          updatedAt: now,
-        });
-      }
-      
-      await setDoc(roundBetsRef, {
-        bets: betsWithPoints,
-        displayName,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-  } catch (error) {
-    console.error('Error saving round bets:', error);
-    throw error;
-  }
-};
-
 // קבלת הימורים של שחקן
 export const getPlayerBets = async (userId: string): Promise<PlayerBets | null> => {
   try {
@@ -195,7 +111,8 @@ export const getPlayerRoundBets = async (userId: string, roundNumber: number): P
   try {
     const currentSeason = getCurrentSeason();
     const roundBetsDocRef = doc(db, 'season', currentSeason, 'playerBets', userId, 'roundBetsCollection', roundNumber.toString());
-    const docSnap = await getDoc(roundBetsDocRef);
+    const docSnap = await getDocFromServer(roundBetsDocRef);
+    if (docSnap.metadata.hasPendingWrites) throw new Error('Unconfirmed predictions');
 
     if (!docSnap.exists()) {
       return null;

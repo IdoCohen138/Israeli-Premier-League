@@ -62,6 +62,7 @@ const AllUsersBetsPage: React.FC = () => {
   const [sortedMatchIds, setSortedMatchIds] = useState<string[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
   const [roundDataLoading, setRoundDataLoading] = useState(false);
+  const [betsReadFailed, setBetsReadFailed] = useState(false);
   const [roundClosed, setRoundClosed] = useState(true);
   const [activeTab, setActiveTab] = useState<'round' | 'preseason'>('round');
   const [preSeasonBetsByUser, setPreSeasonBetsByUser] = useState<Record<string, any>>({});
@@ -140,6 +141,8 @@ const AllUsersBetsPage: React.FC = () => {
   }, [user]);
 
   useEffect(() => {
+    let cancelled = false;
+    setBetsReadFailed(false);
     const fetchBetsAndMatches = async () => {
       if (!selectedRound) return;
       setRoundDataLoading(true);
@@ -185,9 +188,11 @@ const AllUsersBetsPage: React.FC = () => {
             date: match.date,
           };
         });
+        if (cancelled) return;
         setMatchesMap(matchesMapLocal);
         setSortedMatchIds(sortedMatches.map((match) => match.matchId));
       } catch (e) {
+        if (cancelled) return;
         closed = true;
         setMatchesMap({});
         setSortedMatchIds([]);
@@ -199,6 +204,7 @@ const AllUsersBetsPage: React.FC = () => {
           const userBets = await getPlayerRoundBets(user.uid, selectedRound);
           if (userBets) bets[user.uid] = userBets;
         }));
+        if (cancelled) return;
         setBetsByUser(bets);
       } else {
         setBetsByUser({});
@@ -206,13 +212,18 @@ const AllUsersBetsPage: React.FC = () => {
       setRoundDataLoading(false);
     };
     if (users.length && rounds.length && selectedRound) {
-      fetchBetsAndMatches();
+      fetchBetsAndMatches().catch(() => {
+        if (cancelled) return;
+        setBetsReadFailed(true);
+        setRoundDataLoading(false);
+      });
     } else if (!initialLoading && rounds.length && selectedRound) {
       setRoundDataLoading(false);
       setBetsByUser({});
       setMatchesMap({});
       setSortedMatchIds([]);
     }
+    return () => { cancelled = true; };
   }, [selectedRound, users, rounds, initialLoading]);
 
   // Fetch teams and players for preseason bets display
@@ -502,7 +513,9 @@ const AllUsersBetsPage: React.FC = () => {
                 />
             )}
 
-            {roundDataLoading ? (
+            {betsReadFailed ? (
+              <p role="alert" className="py-6 text-center text-sm text-destructive">לא ניתן לאמת את הניחושים מול השרת. נסו לרענן את הדף.</p>
+            ) : roundDataLoading ? (
               <p className="py-6 text-center text-sm text-muted-foreground">טוען נתוני מחזור...</p>
             ) : (
               <>
@@ -678,4 +691,4 @@ const AllUsersBetsPage: React.FC = () => {
   );
 };
 
-export default AllUsersBetsPage; 
+export default AllUsersBetsPage;
